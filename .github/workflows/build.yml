@@ -1,0 +1,24 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - name: Xposed API
+        run: |
+          mkdir -p app/libs
+          for u in \
+            "https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar" \
+            "https://raw.githubusercontent.com/cypher1212/Lsposed-SimSpoof/main/app/libs/api-82.jar"; do
+            curl -fsSL -o app/libs/api-82.jar "$u" && break
+          done
+          test -s app/libs/api-82.jar
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: { name: SimSpoof-debug, path: app/build/outputs/apk/debug/*.apk }
