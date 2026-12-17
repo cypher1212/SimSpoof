@@ -12,7 +12,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import de.robv.android.xposed.AndroidAppHelper;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedHelpers;
@@ -24,6 +23,7 @@ final class Spoof {
     private static final ThreadLocal<Boolean> HIT = new ThreadLocal<>();
     private static Snap cache;
     private static long stamp;
+    private static Context CTX;
 
     static final class Snap {
         boolean enabled;
@@ -34,12 +34,22 @@ final class Spoof {
         boolean active() { return enabled && carrier != null && !targets.isEmpty(); }
     }
 
-    private static Snap snap(Context c) {
+    private static Context ctx() {
+        if (CTX != null) return CTX;
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object thread = XposedHelpers.callStaticMethod(at, "currentActivityThread");
+            CTX = (Context) XposedHelpers.callMethod(thread, "getSystemContext");
+        } catch (Throwable ignored) {}
+        return CTX;
+    }
+
+    private static Snap snap() {
         long now = SystemClock.elapsedRealtime();
         if (cache != null && now - stamp < 2000) return cache;
         stamp = now;
         Snap s = new Snap();
-        XSharedPreferences p = new XSharedPreferences(BuildConfig.APPLICATION_ID, Config.PREFS);
+        XSharedPreferences p = new XSharedPreferences("com.cypher.simspoof", Config.PREFS);
         s.enabled = p.getBoolean(Config.K_ENABLED, false);
         s.carrier = Carrier.byKey(p.getString(Config.K_CARRIER, ""));
         s.number = p.getString(Config.K_NUMBER, "");
@@ -53,9 +63,10 @@ final class Spoof {
 
     private static boolean match(Snap s, int uid) {
         if (!s.active() || uid <= 0 || uid == Process.SYSTEM_UID) return false;
-        Context c = AndroidAppHelper.currentApplication();
-        if (c == null || uid == c.getApplicationInfo().uid) return false;
+        Context c = ctx();
+        if (c == null) return false;
         try {
+            if (uid == c.getApplicationInfo().uid) return false;
             String[] pkgs = c.getPackageManager().getPackagesForUid(uid);
             if (pkgs == null) return false;
             for (String p : pkgs) if (s.targets.contains(p)) return true;
@@ -65,20 +76,22 @@ final class Spoof {
 
     private static int subId(int slot) {
         try {
-            int[] ids = SubscriptionManager.getSubId(slot);
+            int[] ids = (int[]) XposedHelpers.callStaticMethod(
+                    SubscriptionManager.class, "getSubId", slot);
             if (ids != null && ids.length > 0) return ids[0];
         } catch (Throwable ignored) {}
         try {
-            return SubscriptionManager.getDefaultDataSubscriptionId();
+            return (Integer) XposedHelpers.callStaticMethod(
+                    SubscriptionManager.class, "getDefaultDataSubscriptionId");
         } catch (Throwable t) {
             return 1;
         }
     }
 
     private static void patch(SubscriptionInfo i, Snap s) {
-        try { i.setCarrierName(s.carrier.label); } catch (Throwable ignored) {}
-        try { i.setDisplayName(s.carrier.label); } catch (Throwable ignored) {}
-        try { i.setNumber(s.number); } catch (Throwable ignored) {}
+        try { XposedHelpers.callMethod(i, "setCarrierName", s.carrier.label); } catch (Throwable ignored) {}
+        try { XposedHelpers.callMethod(i, "setDisplayName", s.carrier.label); } catch (Throwable ignored) {}
+        try { XposedHelpers.callMethod(i, "setNumber", s.number); } catch (Throwable ignored) {}
         try { XposedHelpers.setIntField(i, "mSimSlotIndex", s.slot); } catch (Throwable ignored) {}
     }
 
@@ -103,9 +116,7 @@ final class Spoof {
         Cb(int kind) { this.kind = kind; }
 
         @Override protected void beforeHookedMethod(MethodHookParam p) {
-            Context c = AndroidAppHelper.currentApplication();
-            if (c == null) return;
-            Snap s = snap(c);
+            Snap s = snap();
             if (!match(s, Binder.getCallingUid())) return;
             HIT.set(Boolean.TRUE);
             switch (kind) {
@@ -121,7 +132,7 @@ final class Spoof {
         @Override protected void afterHookedMethod(MethodHookParam p) {
             if (HIT.get() == null) return;
             HIT.remove();
-            Snap s = snap(AndroidAppHelper.currentApplication());
+            Snap s = snap();
             Object r = p.getResult();
             if (kind == INFO && r instanceof SubscriptionInfo) {
                 patch((SubscriptionInfo) r, s);
