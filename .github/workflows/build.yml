@@ -10,8 +10,13 @@ jobs:
       - name: Xposed API
         run: |
           mkdir -p app/libs
-          test -s app/libs/api-82.jar || curl -fsSL -o app/libs/api-82.jar \
-            https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar
+          [ -s app/libs/api-82.jar ] && exit 0
+          for u in \
+            "https://raw.githubusercontent.com/bywhat/XposedBridgeApi/main/XposedBridgeAPI-82.jar" \
+            "https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar"; do
+            curl -fsSL --max-time 60 -o app/libs/api-82.jar "$u" && [ -s app/libs/api-82.jar ] && exit 0
+          done
+          echo "all sources failed"; exit 1
       - name: SDK
         run: |
           export PATH="$PATH:${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin"
